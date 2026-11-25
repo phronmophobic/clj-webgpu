@@ -692,7 +692,9 @@
         (if-let [shader-module (-> ctx :shader (get shader))]
           [ctx shader-module]
           (let [shader-module (wgpu/create-shader gpu-context
-                                                  {:src (slurp (:resource shader))})]
+                                                  {:src (if-let [resource (:resource shader)]
+                                                          (slurp resource)
+                                                          (:src shader))})]
             [(assoc-in ctx [:shader shader] shader-module)
              shader-module]))
 
