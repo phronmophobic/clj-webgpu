@@ -585,8 +585,10 @@
       
       
       :pipeline {:mesh (wgpu/create-render-pipeline gpu-context
-                                                    (pipeline-3d  {:fragment-shader {:module mesh-shader}
-                                                                   :vertex-shader {:module mesh-shader}}))}})))
+                                                    (-> (pipeline-3d  {:fragment-shader {:module mesh-shader}
+                                                                       :vertex-shader {:module mesh-shader}})
+                                                        (assoc-in [:depthStencil :depthBias] 1)
+                                                        (assoc-in [:depthStencil :depthBiasSlopeScale] 0.5)))}})))
 
 
 (defn check-init [_]
@@ -682,6 +684,143 @@
                              xyz
                              normals
                              model-uniform]}]
+    [ctx gpu-draw]))
+
+(defmethod prep-draw :wireframe [ctx draw]
+  (let [{:keys [gpu-context]} ctx
+        view+projection-uniform (-> ctx :uniform :view+projection)
+
+        {:keys [mesh id model-matrix]} draw
+        
+        [ctx shader-module]
+        (if-let [shader-module (-> ctx :shader :wireframe)]
+          [ctx shader-module]
+          (let [shader-module (wgpu/create-shader gpu-context
+                                                  {:src (slurp "../clj-webgpu/shaders/wireframe.wgsl")})]
+            [(assoc-in ctx [:shader :wireframe] shader-module)
+             shader-module]))
+
+        {:keys [model-uniform
+                alpha-threshold-uniform
+                thickness-uniform
+                triverts
+                xyz
+                normals
+                vertex-count
+                pipeline]
+         :as instance} 
+        (if-let [instance (get-in ctx [:instance id])]
+          instance
+          (let [triverts (.triVerts mesh)
+                triverts-buffer (wgpu/create-buffer gpu-context
+                                             {:usage #{:Storage :CopyDst}
+                                              :type :i32
+                                              :length (.size triverts)})
+
+
+                _ (wgpu/copy-to-buffer gpu-context 
+                                       triverts-buffer
+                                       (native-buffer/wrap-address 
+                                        (-> triverts .data .address)
+                                        (* 4 (.size triverts))))
+
+                xyz (.vertProperties mesh)
+                xyz-buffer (wgpu/create-buffer gpu-context
+                                        {:usage #{:Storage :CopyDst}
+                                         :type :f32
+                                         :length (.size xyz)})
+                
+                _ (wgpu/copy-to-buffer gpu-context
+                                       xyz-buffer
+                                       (native-buffer/wrap-address 
+                                        (-> xyz .data .address)
+                                        (* 4 (.size xyz))))
+                
+
+                ;; we should also have a uniform specific to the normals
+                ;; https://webgpufundamentals.org/webgpu/lessons/webgpu-lighting-directional.html
+                ;; jump to "There is one problem which I don’t"
+                normals (calc-normals mesh)
+                normals-buffer (wgpu/create-buffer gpu-context
+                                                   {:usage #{:Storage :CopyDst}
+                                                    :type :f32
+                                                    :length (count normals)})
+                
+                _ (wgpu/copy-to-buffer gpu-context
+                                       normals-buffer
+                                       normals)
+                
+                model-uniform (wgpu/create-buffer gpu-context
+                                                  {:usage #{:Uniform
+                                                            :CopyDst}
+                                                   :type :f32
+                                                   :length 16})
+                
+                thickness-uniform (wgpu/create-buffer gpu-context
+                                                      {:usage #{:Uniform
+                                                                :CopyDst}
+                                                       :type :f32
+                                                       :length 1})
+                alpha-threshold-uniform (wgpu/create-buffer gpu-context
+                                                            {:usage #{:Uniform
+                                                                      :CopyDst}
+                                                             :type :f32
+                                                             :length 1})
+                
+                pipeline
+                (wgpu/create-render-pipeline
+                 gpu-context
+                 (-> (pipeline-3d {:fragment-shader
+                                   {:module shader-module}
+                                   :vertex-shader
+                                   {:module shader-module}})
+                     (assoc-in [:depthStencil :depthCompare] :LessEqual)))]
+            
+            
+            {:vertex-count (.size triverts)
+             :triverts triverts-buffer
+             :normals normals-buffer
+             :xyz xyz-buffer
+             :model-uniform model-uniform
+             :thickness-uniform thickness-uniform
+             :alpha-threshold-uniform alpha-threshold-uniform
+             :pipeline pipeline}))
+        ctx (assoc-in ctx [:instance id] instance)
+        
+        model-matrix (:model-matrix draw)
+        _ (wgpu/copy-to-buffer gpu-context
+                               model-uniform
+                               (dtype/make-container :native-heap
+                                                     :float32 
+                                                     (into []
+                                                           cat
+                                                           (mat/transpose
+                                                            (or model-matrix
+                                                                (mutil/identity))))))
+        
+        
+        gpu-draw {:vertex-count vertex-count
+                  :pipeline pipeline
+                  :bindings [view+projection-uniform
+                             triverts
+                             xyz
+                             normals
+                             model-uniform
+                             thickness-uniform
+                             alpha-threshold-uniform]}]
+    (wgpu/copy-to-buffer gpu-context
+                         thickness-uniform
+                         (dtype/make-container :native-heap
+                                               :float32
+                                               [(or (:thickness draw)
+                                                    2)]))
+    (wgpu/copy-to-buffer gpu-context
+                         alpha-threshold-uniform
+                         (dtype/make-container :native-heap
+                                               :float32
+                                               [(or (:alpha-threshold draw )
+                                                    0.5)]))
+    
     [ctx gpu-draw]))
 
 (defmethod prep-draw :render-shader [ctx draw]
@@ -1240,9 +1379,90 @@
     (prn (count (time (calc-normals mesh))))
     (prn "done")))
 
+(defn check-draw-wireframe [_]
+  (let [width 441
+        height 517
+        ctx (init! {:width width :height height})
+        
+
+        pm* (volatile! (ctx->pixmap ctx nil))
+        ctx* (volatile! ctx)
+        show-sphere? (volatile! true)
+        
+        camera* (volatile! 
+                 ((requiring-resolve 'com.phronemophobic.clj-webgpu.camera.orbit/make)
+                  {:radius 5}))
+        sphere-mat* (volatile! (mutil/translate 0 0 0))
+        
+        camera-inverse-buf (dtype/make-container :native-heap
+                                                 :float32 
+                                                 16)
+        grid-size-buf (dtype/make-container :native-heap
+                                            :float32 
+                                            [1.0])
+
+        mesh (-> (mf/sphere 1 100)
+                 mf/get-mesh)
+        view-fn (fn []
+                  (do ;; time
+                   (do
+                     (vswap! ctx* draw!
+                             {:camera @camera*
+                              :projection {:type :projection/perspective}
+                              :draw 
+                              [
+                               (when @show-sphere?
+                                 {:id [:mesh 1]
+                                  :type :mesh
+                                  :mesh mesh
+                                  :model-matrix @sphere-mat*})
+                               (when @show-sphere?
+                                 {:id [:wireframe 1]
+                                  :type :wireframe
+                                  :mesh mesh
+                                  :alpha-threshold 0.5
+                                  :thickness 2
+                                  :model-matrix @sphere-mat*})
+                               ]})
+                     (let [pm (vreset! pm* (ctx->pixmap @ctx* @pm*))]
+                       [
+                        (ui/on
+                         :mouse-down
+                         (fn [_]
+                           (vswap! show-sphere? not)
+                           nil)
+                         
+                         :key-press
+                         (fn [s]
+                           ;; (prn s)
+                           (let [dist 0.12]
+                             (case s
+                               ("w" :kp_8) (vswap! camera* update-in [:tilt]  - (/ Math/PI 10))
+                               ("s" :kp_2) (vswap! camera* update-in [:tilt ] + (/ Math/PI 10))
+                               ;; ("a" ) (vswap! camera* update-in [:rotate :y] - 0.005)
+                               ;; ("d" ) (vswap! camera* update-in [:rotate :y] + 0.005)
+                               
+                               :left (vswap! camera* (requiring-resolve 'com.phronemophobic.clj-webgpu.camera.orbit/track) [(- dist) 0])
+                               :right (vswap! camera* (requiring-resolve 'com.phronemophobic.clj-webgpu.camera.orbit/track) [(+ dist) 0])
+                               ;; :up (vswap! camera* update-in [:radius] - 0.1)
+                               ;; :down (vswap! camera* update-in [:radius] + 0.1)
+                               :up (vswap! camera* (requiring-resolve 'com.phronemophobic.clj-webgpu.camera.orbit/track) [0 (- dist) ])
+                               :down (vswap! camera* (requiring-resolve 'com.phronemophobic.clj-webgpu.camera.orbit/track) [0 (+ dist) ])
 
 
+                               
+                               nil)))
+                         pm)
+                        (ui/translate
+                         4 20
+                         (ui/fill-bordered
+                          [1 1 1 ]
+                          3
+                          (ui/label (pr-str (assoc @camera* :show-sphere @show-sphere?)))))]))))]
+    (skia/run-sync view-fn
+                   {:window-start-width width
+                    :window-start-height height})
 
-
-
+    (prn "done")
+    (System/exit 0)))
 
