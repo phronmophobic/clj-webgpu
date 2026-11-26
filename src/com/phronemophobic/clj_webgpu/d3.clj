@@ -705,7 +705,6 @@
                 thickness-uniform
                 triverts
                 xyz
-                normals
                 vertex-count
                 pipeline]
          :as instance} 
@@ -737,19 +736,6 @@
                                         (* 4 (.size xyz))))
                 
 
-                ;; we should also have a uniform specific to the normals
-                ;; https://webgpufundamentals.org/webgpu/lessons/webgpu-lighting-directional.html
-                ;; jump to "There is one problem which I don’t"
-                normals (calc-normals mesh)
-                normals-buffer (wgpu/create-buffer gpu-context
-                                                   {:usage #{:Storage :CopyDst}
-                                                    :type :f32
-                                                    :length (count normals)})
-                
-                _ (wgpu/copy-to-buffer gpu-context
-                                       normals-buffer
-                                       normals)
-                
                 model-uniform (wgpu/create-buffer gpu-context
                                                   {:usage #{:Uniform
                                                             :CopyDst}
@@ -779,7 +765,6 @@
             
             {:vertex-count (.size triverts)
              :triverts triverts-buffer
-             :normals normals-buffer
              :xyz xyz-buffer
              :model-uniform model-uniform
              :thickness-uniform thickness-uniform
@@ -804,7 +789,6 @@
                   :bindings [view+projection-uniform
                              triverts
                              xyz
-                             normals
                              model-uniform
                              thickness-uniform
                              alpha-threshold-uniform]}]
