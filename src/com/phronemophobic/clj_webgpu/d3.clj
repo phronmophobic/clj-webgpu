@@ -2,27 +2,18 @@
   (:require [clojure.core.matrix :as mat]
             [com.phronemophobic.clj-webgpu.d3.matrix-util :as mutil]
             [clj-manifold3d.core :as mf]
-            [clojure.math :as math]
             [clojure.java.io :as io]
-
-            
             [tech.v3.datatype.functional :as dfn]
             [tech.v3.tensor :as dtt]
             [tech.v3.datatype :as dtype]
             [tech.v3.datatype.protocols :as dtype-proto]
-            [tech.v3.datatype.struct :as dt-struct]
-            [tech.v3.datatype.ffi :as dt-ffi]
             [tech.v3.datatype.native-buffer :as native-buffer]
-
-            [com.phronemophobic.clogif :as gif]
             [membrane.ui :as ui]
             [membrane.skia :as skia]
             [com.phronemophobic.clj-webgpu.impl.shader :as shader]
             [com.phronemophobic.clj-webgpu.compute :as wgpu])
-  (:import [manifold3d.linalg DoubleVec3 DoubleVec2 IntegerVec4Vector 
-            DoubleVec3Vector DoubleVec4Vector IntegerVec3Vector IntegerVec3 MatrixTransforms DoubleVec4]
-           ;;java.awt.image.BufferedImage
-           )
+  #_(:import [manifold3d.linalg DoubleVec3 DoubleVec2 IntegerVec4Vector 
+            DoubleVec3Vector DoubleVec4Vector IntegerVec3Vector IntegerVec3 MatrixTransforms DoubleVec4])
   (:gen-class))
 
 (declare calc-normals)
@@ -51,7 +42,7 @@
 
 
 
-(defn mesh->normals [mesh]
+(defn mesh->normals
   "Calculate normals for a sequence of triangles."
   [mesh]
   (let [pos (.vertProperties mesh)
@@ -310,8 +301,7 @@
                     (mutil/perspective-fov (* 1/2 Math/PI) 1 0.1 20)
                     (mutil/translate 0 0 -1))
 
-        light-mat (do
-                    (apply mutil/rotate rot))
+        light-mat (apply mutil/rotate rot)
 
         camera-matrix-uni (wgpu/create-buffer ctx {:usage #{:Uniform
                                                             :CopyDst}
@@ -416,20 +406,6 @@
 
 
 
-(defn ^:private  apply-transform [mat verts]
-  (let [pts (mat/transpose
-             (into []
-                   (comp (partition-all 3)
-                         (map (fn [[x y z]]
-                                [x y z 1.0])))
-                   verts))
-        [xs ys zs ws] (mat/mmul mat pts)]
-    (clojure.pprint/pprint
-     [xs
-      ys
-      zs
-      (mapv / zs ws)]
-     )))
 
 (comment
   (def my-mesh
@@ -457,19 +433,8 @@
                mf/get-mesh
                ))
 
-  (clojure.pprint/pprint
-   (let [verts (-> (mf/cube 10 20 30)
-                   mf/get-mesh
-                   (mesh->verts))]
-     (apply-transform
-      (center-camera verts)
-      verts)))
+
   ,)
-
-
-
-
-
 
 (comment
   (def my-mesh (mf/import-mesh "/Users/adrian/Downloads/Klein_Smoother_no_base.STL"))
@@ -665,7 +630,6 @@
              :model-uniform model-uniform}))
         ctx (assoc-in ctx [:instance id] instance)
         
-        model-matrix (:model-matrix draw)
         _ (wgpu/copy-to-buffer gpu-context
                                model-uniform
                                (dtype/make-container :native-heap
@@ -772,7 +736,6 @@
              :pipeline pipeline}))
         ctx (assoc-in ctx [:instance id] instance)
         
-        model-matrix (:model-matrix draw)
         _ (wgpu/copy-to-buffer gpu-context
                                model-uniform
                                (dtype/make-container :native-heap
@@ -974,7 +937,6 @@
                     (mf/cube 1 1 1 true)
                     mf/get-mesh)
         #_(mf/import-mesh "/Users/adrian/Downloads/Klein_Smoother_no_base.STL")
-        verts (mesh->verts my-mesh)
 
         pm* (volatile! (ctx->pixmap ctx nil))
         ctx* (volatile! ctx)
@@ -1103,38 +1065,37 @@
                  :shader {:resource "../clj-webgpu/shaders/grid.wgsl"}}
         
         view-fn (fn []
-                  (do ;; time
-                   (do
-                     (vswap! ctx* draw!
-                             {:camera @camera*
-                              :projection {:type :projection/perspective}
-                              :draw 
-                              [
-                               {:id [:mesh 1]
-                                :type :mesh
-                                :mesh (-> (mf/sphere 1 100)
-                                          mf/get-mesh)
-                                :model-matrix @sphere-mat*}
-                               my-draw]})
-                     (let [pm (vreset! pm* (ctx->pixmap @ctx* @pm*))]
-                       (ui/on
-                        :key-press
-                        (fn [s]
-                          ;; (prn s)
-                          (let [dist 0.12]
-                            (case s
-                              ("w" :kp_8) (vswap! camera* update-in [:rotate :x] - (/ Math/PI 10))
-                              ("s" :kp_2) (vswap! camera* update-in [:rotate :x] + (/ Math/PI 10))
-                              ("a" ) (vswap! camera* update-in [:rotate :y] - 0.005)
-                              ("d" ) (vswap! camera* update-in [:rotate :y] + 0.005)
-                               
-                               :left (vswap! camera* update-in [:translate :x] - dist)
-                               :right (vswap! camera* update-in [:translate :x] + dist)
-                               :up (vswap! camera* update-in [:translate :y] + dist)
-                               :down (vswap! camera* update-in [:translate :y] - dist)
-
-                              nil)))
-                        pm)))))]
+                  
+                  (vswap! ctx* draw!
+                          {:camera @camera*
+                           :projection {:type :projection/perspective}
+                           :draw 
+                           [
+                            {:id [:mesh 1]
+                             :type :mesh
+                             :mesh (-> (mf/sphere 1 100)
+                                       mf/get-mesh)
+                             :model-matrix @sphere-mat*}
+                            my-draw]})
+                  (let [pm (vreset! pm* (ctx->pixmap @ctx* @pm*))]
+                    (ui/on
+                     :key-press
+                     (fn [s]
+                       ;; (prn s)
+                       (let [dist 0.12]
+                         (case s
+                           ("w" :kp_8) (vswap! camera* update-in [:rotate :x] - (/ Math/PI 10))
+                           ("s" :kp_2) (vswap! camera* update-in [:rotate :x] + (/ Math/PI 10))
+                           ("a" ) (vswap! camera* update-in [:rotate :y] - 0.005)
+                           ("d" ) (vswap! camera* update-in [:rotate :y] + 0.005)
+                           
+                           :left (vswap! camera* update-in [:translate :x] - dist)
+                           :right (vswap! camera* update-in [:translate :x] + dist)
+                           :up (vswap! camera* update-in [:translate :y] + dist)
+                           :down (vswap! camera* update-in [:translate :y] - dist)
+                           
+                           nil)))
+                     pm)))]
     (skia/run-sync view-fn
                    {:window-start-width width
                     :window-start-height height})
@@ -1337,7 +1298,6 @@
                                           :type :f32
                                           :length (.size triverts)})
          
-         workgroup-size 256 
          _ (wgpu/submit
             ctx
             [{:compute-pass true
@@ -1378,71 +1338,63 @@
                   {:radius 5}))
         sphere-mat* (volatile! (mutil/translate 0 0 0))
         
-        camera-inverse-buf (dtype/make-container :native-heap
-                                                 :float32 
-                                                 16)
-        grid-size-buf (dtype/make-container :native-heap
-                                            :float32 
-                                            [1.0])
-
         mesh (-> (mf/sphere 1 100)
                  mf/get-mesh)
         view-fn (fn []
-                  (do ;; time
-                   (do
-                     (vswap! ctx* draw!
-                             {:camera @camera*
-                              :projection {:type :projection/perspective}
-                              :draw 
-                              [
-                               (when @show-sphere?
-                                 {:id [:mesh 1]
-                                  :type :mesh
-                                  :mesh mesh
-                                  :model-matrix @sphere-mat*})
-                               (when @show-sphere?
-                                 {:id [:wireframe 1]
-                                  :type :wireframe
-                                  :mesh mesh
-                                  :alpha-threshold 0.5
-                                  :thickness 2
-                                  :model-matrix @sphere-mat*})
-                               ]})
-                     (let [pm (vreset! pm* (ctx->pixmap @ctx* @pm*))]
-                       [
-                        (ui/on
-                         :mouse-down
-                         (fn [_]
-                           (vswap! show-sphere? not)
-                           nil)
-                         
-                         :key-press
-                         (fn [s]
-                           ;; (prn s)
-                           (let [dist 0.12]
-                             (case s
-                               ("w" :kp_8) (vswap! camera* update-in [:tilt]  - (/ Math/PI 10))
-                               ("s" :kp_2) (vswap! camera* update-in [:tilt ] + (/ Math/PI 10))
-                               ;; ("a" ) (vswap! camera* update-in [:rotate :y] - 0.005)
-                               ;; ("d" ) (vswap! camera* update-in [:rotate :y] + 0.005)
-                               
-                               :left (vswap! camera* (requiring-resolve 'com.phronemophobic.clj-webgpu.camera.orbit/track) [(- dist) 0])
-                               :right (vswap! camera* (requiring-resolve 'com.phronemophobic.clj-webgpu.camera.orbit/track) [(+ dist) 0])
-                               ;; :up (vswap! camera* update-in [:radius] - 0.1)
-                               ;; :down (vswap! camera* update-in [:radius] + 0.1)
-                               :up (vswap! camera* (requiring-resolve 'com.phronemophobic.clj-webgpu.camera.orbit/track) [0 (- dist) ])
-                               :down (vswap! camera* (requiring-resolve 'com.phronemophobic.clj-webgpu.camera.orbit/track) [0 (+ dist) ])
-
-
-                               
-                               nil)))
-                         pm)
-                        (ui/translate
-                         4 20
-                         (ui/fill-bordered
-                          [1 1 1 ]
-                          3
-                          (ui/label (pr-str (assoc @camera* :show-sphere @show-sphere?)))))]))))]
+                  
+                  (vswap! ctx* draw!
+                          {:camera @camera*
+                           :projection {:type :projection/perspective}
+                           :draw 
+                           [
+                            (when @show-sphere?
+                              {:id [:mesh 1]
+                               :type :mesh
+                               :mesh mesh
+                               :model-matrix @sphere-mat*})
+                            (when @show-sphere?
+                              {:id [:wireframe 1]
+                               :type :wireframe
+                               :mesh mesh
+                               :alpha-threshold 0.5
+                               :thickness 2
+                               :model-matrix @sphere-mat*})
+                            ]})
+                  (let [pm (vreset! pm* (ctx->pixmap @ctx* @pm*))]
+                    [
+                     (ui/on
+                      :mouse-down
+                      (fn [_]
+                        (vswap! show-sphere? not)
+                        nil)
+                      
+                      :key-press
+                      (fn [s]
+                        ;; (prn s)
+                        (let [dist 0.12]
+                          (case s
+                            ("w" :kp_8) (vswap! camera* update-in [:tilt]  - (/ Math/PI 10))
+                            ("s" :kp_2) (vswap! camera* update-in [:tilt ] + (/ Math/PI 10))
+                            ;; ("a" ) (vswap! camera* update-in [:rotate :y] - 0.005)
+                            ;; ("d" ) (vswap! camera* update-in [:rotate :y] + 0.005)
+                            
+                            :left (vswap! camera* (requiring-resolve 'com.phronemophobic.clj-webgpu.camera.orbit/track) [(- dist) 0])
+                            :right (vswap! camera* (requiring-resolve 'com.phronemophobic.clj-webgpu.camera.orbit/track) [(+ dist) 0])
+                            ;; :up (vswap! camera* update-in [:radius] - 0.1)
+                            ;; :down (vswap! camera* update-in [:radius] + 0.1)
+                            :up (vswap! camera* (requiring-resolve 'com.phronemophobic.clj-webgpu.camera.orbit/track) [0 (- dist) ])
+                            :down (vswap! camera* (requiring-resolve 'com.phronemophobic.clj-webgpu.camera.orbit/track) [0 (+ dist) ])
+                            
+                            
+                            
+                            nil)))
+                      pm)
+                     (ui/translate
+                      4 20
+                      (ui/fill-bordered
+                       [1 1 1 ]
+                       3
+                       (ui/label (pr-str (assoc @camera* :show-sphere @show-sphere?)))))]))]
     (skia/run-sync view-fn
                    {:window-start-width width
                     :window-start-height height})
