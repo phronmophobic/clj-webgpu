@@ -97,8 +97,19 @@ fn fs_main(fsInput: MyVSOutput) -> FSOutput {
     let fadeThreshold = 0.5;
     let fadeFactor = 1.0 - smoothstep( 0, fadeThreshold, max(uvDeriv.x, uvDeriv.y));
 
-    out.color = vec4f(0.5, 0.5, 0.5, grid*fadeFactor);
+    // color major axes
+    var color : vec3f = vec3f(0.5, 0.5, 0.5);;
+    if ( grid2.x > grid2.y ){
+        if ( uv.x < 0.5 && uv.x > -0.5){
+            color = vec3f(0.5, 0.0, 0.0);
+        }
+    } else {
+        if ( uv.y < 0.5 && uv.y > -0.5){
+            color = vec3f(0, 0.5, 0.0);
+        }
+    }
 
+    out.color = vec4f(color, grid*fadeFactor);
 
     return out;
 
